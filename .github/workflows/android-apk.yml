@@ -25,6 +25,17 @@ jobs:
           yes | "$SDKM" --licenses > /dev/null || true
           "$SDKM" "platforms;android-34" "build-tools;34.0.0" || echo "Installation SDK ignorée, Gradle s'en chargera"
 
+      - name: 2c. Lister le dépôt et décompresser les zip s'il y en a
+        run: |
+          echo "=== Fichiers présents dans le dépôt ==="
+          find . -type f -not -path './.git/*' | sort
+          echo "=== Zip trouvés ==="
+          find . -type f -name '*.zip' -not -path './.git/*' -print0 | while IFS= read -r -d '' z; do
+            echo "Décompression de $z"
+            unzip -o -q "$z" -d .
+          done
+          if [ -d jarvis-android ]; then cp -r jarvis-android/. .; fi
+
       - name: 3. Ranger les fichiers dans _stage (structure exigée par Android)
         run: |
           set -euo pipefail
