@@ -18,8 +18,12 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: 2b. Installer les outils Android
-        uses: android-actions/setup-android@v3
+      - name: 2b. Préparer les outils Android (SDK déjà présent sur GitHub)
+        run: |
+          SDKM=$(command -v sdkmanager || echo "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager")
+          echo "sdkmanager : $SDKM"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "platforms;android-34" "build-tools;34.0.0" || echo "Installation SDK ignorée, Gradle s'en chargera"
 
       - name: 3. Ranger les fichiers dans _stage (structure exigée par Android)
         run: |
