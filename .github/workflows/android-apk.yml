@@ -25,71 +25,52 @@ jobs:
           yes | "$SDKM" --licenses > /dev/null || true
           "$SDKM" "platforms;android-34" "build-tools;34.0.0" || echo "Installation SDK ignorée, Gradle s'en chargera"
 
-      - name: 2c. Lister le dépôt et décompresser les zip s'il y en a
-        run: |
-          echo "=== Fichiers présents dans le dépôt ==="
-          find . -type f -not -path './.git/*' | sort
-          echo "=== Zip trouvés ==="
-          find . -type f -name '*.zip' -not -path './.git/*' -print0 | while IFS= read -r -d '' z; do
-            echo "Décompression de $z"
-            unzip -o -q "$z" -d .
-          done
-          if [ -d jarvis-android ]; then cp -r jarvis-android/. .; fi
-
-      - name: 3. Ranger les fichiers dans _stage (structure exigée par Android)
+      - name: 3. Trouver et préparer le projet
         run: |
           set -euo pipefail
-          S=_stage
-          P=$S/app/src/main/java/com/centralhex/jarvis
-          mkdir -p "$P/agent" "$P/tools" "$P/voice" "$P/data" "$P/ui" "$S/app/src/main/res/values"
-
-          # Cherche un fichier par son nom, où qu'il soit dans le dépôt (à plat ou déjà rangé)
-          put() {
-            src=$(find . -type f -name "$1" -not -path './_stage/*' -not -path './.git/*' | head -n 1)
-            if [ -z "$src" ]; then echo "::error::Fichier manquant dans le dépôt : $1"; exit 1; fi
-            cp "$src" "$2"
-          }
-
-          put MainActivity.kt      "$P/MainActivity.kt"
-          put Agent.kt             "$P/agent/Agent.kt"
-          put LlmClient.kt         "$P/agent/LlmClient.kt"
-          put Tools.kt             "$P/tools/Tools.kt"
-          put Voice.kt             "$P/voice/Voice.kt"
-          put Settings.kt          "$P/data/Settings.kt"
-          put ChatScreen.kt        "$P/ui/ChatScreen.kt"
-          put AndroidManifest.xml  "$S/app/src/main/AndroidManifest.xml"
-          put strings.xml          "$S/app/src/main/res/values/strings.xml"
-          put settings.gradle.kts  "$S/settings.gradle.kts"
-          put gradle.properties    "$S/gradle.properties"
-
-          # Deux fichiers portent le même nom build.gradle.kts : celui de la racine et celui de l'app
-          if [ -f build.gradle.kts ]; then
-            cp build.gradle.kts "$S/build.gradle.kts"
+          echo "=== Fichiers du dépôt ==="
+          find . -type f -not -path './.git/*' | sort
+          rm -rf _src && mkdir -p _src
+          last=""
+          while IFS= read -r -d '' z; do
+            unzip -l "$z" > /tmp/zip-list.txt 2>/dev/null || true
+            if grep -q 'jarvis-android/app/src/main/AndroidManifest.xml' /tmp/zip-list.txt; then
+              last="$z"
+            fi
+          done < <(find . -maxdepth 2 -type f -name '*.zip' -not -path './.git/*' -not -path './_src/*' -print0 | sort -z)
+          if [ -n "$last" ]; then
+            echo "Projet trouvé dans le zip : $last"
+            unzip -q "$last" -d _src
+            ROOT="_src/jarvis-android"
+          elif [ -f app/src/main/AndroidManifest.xml ]; then
+            echo "Projet trouvé à la racine du dépôt"
+            ROOT="."
           else
-            echo "::error::build.gradle.kts (racine) manquant"; exit 1
+            echo "::error::Aucun projet trouvé. Envoie le zip jarvis-v2.zip dans le dépôt."
+            exit 1
           fi
-          if [ -f app/build.gradle.kts ]; then
-            cp app/build.gradle.kts "$S/app/build.gradle.kts"
-          elif [ -f app-build.gradle.kts ]; then
-            cp app-build.gradle.kts "$S/app/build.gradle.kts"
-          else
-            echo "::error::build.gradle.kts de l'app manquant (nomme-le app-build.gradle.kts si tu mets tout à plat)"; exit 1
-          fi
+          echo "PROJECT_DIR=$ROOT" >> "$GITHUB_ENV"
+          echo "=== Projet utilisé : $ROOT ==="
+          find "$ROOT" -type f -name '*.kt' | sort
 
-          find "$S" -type f | sort
-
-      - name: 4a. Installer Gradle
+      - name: 4. Installer Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.7
 
-      - name: 4b. Compiler l'application
-        working-directory: _stage
-        run: gradle assembleDebug --no-daemon
+      - name: 5. Compiler l'application
+        run: |
+          cd "$PROJECT_DIR"
+          gradle assembleDebug --no-daemon
 
-      - name: 5. Publier l'APK (onglet Actions > Artifacts)
+      - name: 6. Récupérer l'APK
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cp "$PROJECT_DIR"/app/build/outputs/apk/debug/*.apk "$GITHUB_WORKSPACE/out/jarvis-debug.apk"
+
+      - name: 7. Publier l'APK (onglet Actions > Artifacts)
         uses: actions/upload-artifact@v4
         with:
           name: jarvis-debug-apk
-          path: _stage/app/build/outputs/apk/debug/*.apk
+          path: out/jarvis-debug.apk
           if-no-files-found: error
